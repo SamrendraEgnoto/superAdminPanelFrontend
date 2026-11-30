@@ -122,7 +122,7 @@ const normalizeRole = (roleFromBackend) => {
     }
   }
 
-  const updateProfile = async (updates) => {
+  const updateProfile = async (updates, options = {}) => {
     try {
       const role = normalizeRole(user?.role)
       let endpoint = '/auth/profile'
@@ -132,15 +132,26 @@ const normalizeRole = (roleFromBackend) => {
       const response = await api.put(endpoint, updates)
       const updatedData = response.data.data
       
-      setUser({ ...user, ...updatedData })
+      const mergedUser = {
+        ...user,
+        ...updatedData,
+        role: user?.role,
+        dbRole: updatedData?.role || user?.dbRole,
+        isRoot: user?.isRoot,
+        isDsa: user?.isDsa
+      }
+      setUser(mergedUser)
       
       // Update cached profile data
       queryClient.setQueryData(queryKeys.profile(user?.role), updatedData)
       
       return { success: true, data: updatedData }
     } catch (error) {
-      toast.error(error.response?.data?.message || 'Failed to update profile')
-      return { success: false, error: error.response?.data?.message }
+      const msg = error.response?.data?.message || 'Failed to update profile'
+      if (!options?.silentError) {
+        toast.error(msg)
+      }
+      return { success: false, error: msg, message: msg }
     }
   }
 

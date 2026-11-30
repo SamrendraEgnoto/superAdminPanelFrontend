@@ -108,8 +108,10 @@ export default function ProfilePage() {
     }
     setLoading(true)
     try {
-      await updateProfile(profileForm)
-      toast.success('Profile updated successfully!')
+      const result = await updateProfile(profileForm)
+      if (result?.success) {
+        toast.success('Profile updated successfully!')
+      }
     } catch (err) {
       toast.error('Failed to update profile')
     } finally {
@@ -136,25 +138,32 @@ export default function ProfilePage() {
 
   const handlePasswordSubmit = async (e) => {
     e.preventDefault()
+    if (!passwordForm.currentPassword) {
+      toast.error('Current password is required')
+      return
+    }
     if (passwordForm.newPassword !== passwordForm.confirmPassword) {
       toast.error('New passwords do not match')
       return
     }
-    if (passwordForm.newPassword.length < 6) {
+    if (passwordForm.newPassword.trim().length < 6) {
       toast.error('Password must be at least 6 characters')
       return
     }
     setLoading(true)
     try {
-      const result = await updateProfile({
-        currentPassword: passwordForm.currentPassword,
-        newPassword: passwordForm.newPassword
-      })
+      const result = await updateProfile(
+        {
+          currentPassword: passwordForm.currentPassword,
+          newPassword: passwordForm.newPassword.trim()
+        },
+        { silentError: true }
+      )
       if (result.success) {
         setPasswordForm({ currentPassword: '', newPassword: '', confirmPassword: '' })
         toast.success('Password updated successfully!')
       } else {
-        toast.error(result.message || 'Failed to update password')
+        toast.error(result.message || result.error || 'Failed to update password')
       }
     } catch (err) {
       toast.error('An error occurred while updating password')
