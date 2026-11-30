@@ -65,7 +65,7 @@ export default function SettingsPage() {
 
   const getEmbedUrl = (key) => {
     const k = key || 'YOUR_EMBED_KEY';
-    const base = (process.env.NEXT_PUBLIC_ESTIMATOR_URL || 'https://gripestimator.com/estimator-ai').replace(/\/+$/, '');
+    const base = (process.env.NEXT_PUBLIC_ESTIMATOR_URL || 'https://gripestimator.com/vmgEstimatorStaging').replace(/\/+$/, '');
     return `${base}/?tenant=${encodeURIComponent(k)}`;
   };
 
