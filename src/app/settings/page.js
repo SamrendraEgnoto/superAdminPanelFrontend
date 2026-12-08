@@ -3,7 +3,7 @@
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '@/src/context/AuthContext';
 import { useSettings } from '@/src/context/SettingsContext'; // Use Global Context
-import { superAdminApi, adminApi, default as api } from '@/src/lib/api';
+import { superAdminApi, adminApi, settingsApi, BASE_URL, default as api } from '@/src/lib/api';
 import toast from 'react-hot-toast';
 import {
   Bell, Palette, Mail, Database, Save, Loader2, Check, RefreshCw,
@@ -27,7 +27,14 @@ export default function SettingsPage() {
   const [copiedKey, setCopiedKey] = useState(false);
   const [copiedIframe, setCopiedIframe] = useState(false);
   const [copiedScript, setCopiedScript] = useState(false);
+  const [copiedProxy, setCopiedProxy] = useState(false);
   const [rawGeneratedKey, setRawGeneratedKey] = useState(null);
+  const [estimatorPageUrl, setEstimatorPageUrl] = useState('');
+  const [allowedOriginsText, setAllowedOriginsText] = useState('');
+  const [tenantSubdomain, setTenantSubdomain] = useState('');
+  const [savingEmbedSettings, setSavingEmbedSettings] = useState(false);
+  const [testingEmail, setTestingEmail] = useState(false);
+  const [testEmailStatus, setTestEmailStatus] = useState(null);
 
   const handleUpdateSetting = (category, key, value) => {
     setHasChanges(true);
@@ -48,6 +55,27 @@ export default function SettingsPage() {
     setHasChanges(false);
   };
 
+  const handleTestEmail = async () => {
+    setTestingEmail(true);
+    setTestEmailStatus(null);
+    try {
+      if (hasChanges) {
+        await saveSettings();
+        setHasChanges(false);
+      }
+      const res = await settingsApi.testEmail({ sendTest: true, to: user?.email });
+      const msg = res.data?.message || 'SMTP verified and test email sent!';
+      setTestEmailStatus({ ok: true, message: msg });
+      toast.success(msg);
+    } catch (err) {
+      const msg = err.response?.data?.message || 'SMTP verification failed';
+      setTestEmailStatus({ ok: false, message: msg });
+      toast.error(msg);
+    } finally {
+      setTestingEmail(false);
+    }
+  };
+
   // Role & Permission checks for 3D Embed Key:
   // Allowed ONLY for:
   //  1. Root Super Admin (RSA)
@@ -63,31 +91,83 @@ export default function SettingsPage() {
   // Root Super Admin cannot see or generate embed keys. Only DSA or Tenant Admins (created by root) can.
   const canAccessEmbedKey = Boolean(!isRoot && (isDsa || isTenantAdmin));
 
+  const getEstimatorBase = () =>
+    (process.env.NEXT_PUBLIC_ESTIMATOR_URL || 'https://gripestimator.com/vmgEstimatorStaging').replace(/\/+$/, '');
+
+  const getEmbedScriptUrl = () => {
+    if (process.env.NEXT_PUBLIC_EMBED_SCRIPT_URL) {
+      return process.env.NEXT_PUBLIC_EMBED_SCRIPT_URL.trim();
+    }
+    const apiBase = (BASE_URL || 'https://gripestimator.com').replace(/\/+$/, '');
+    return `${apiBase}/api/bridge/embed.js`;
+  };
+
   const getEmbedUrl = (key) => {
     const k = key || 'YOUR_EMBED_KEY';
-    const base = (process.env.NEXT_PUBLIC_ESTIMATOR_URL || 'https://gripestimator.com/vmgEstimatorStaging').replace(/\/+$/, '');
-    return `${base}/?tenant=${encodeURIComponent(k)}`;
+    return `${getEstimatorBase()}/?tenant=${encodeURIComponent(k)}`;
+  };
+
+  const effectiveSubdomain = (tenantSubdomain || user?.subdomain || '').trim();
+
+  const getScriptCode = (key) => {
+    const k = key || 'YOUR_EMBED_KEY';
+    const identityAttr = effectiveSubdomain
+      ? `  data-site="${effectiveSubdomain}"`
+      : `  data-tenant="${k}"`;
+    return `<div id="grip-estimator"></div>\n<script\n  src="${getEmbedScriptUrl()}"\n${identityAttr}\n  data-estimator-url="${getEstimatorBase()}"\n  async>\n</script>`;
+  };
+
+  const getProxyCode = (key) => {
+    const k = key || 'YOUR_EMBED_KEY';
+    const base = getEstimatorBase();
+    return `// Option A — next.config.mjs (Next.js / Vercel Reverse Proxy on /estimator)\nasync rewrites() {\n  return [\n    {\n      source: '/estimator/:path*',\n      destination: '${base}/:path*'\n    }\n  ];\n}\n\n# Option B — Nginx server-to-server proxy (keeps secret key strictly server-side)\nlocation /estimator/ {\n  proxy_pass ${base}/;\n  proxy_set_header X-Embed-Key "${k}";\n  proxy_set_header Origin $scheme://$host;\n}`;
   };
 
   const getIframeCode = (key) => {
-    return `<iframe \n  src="${getEmbedUrl(key)}" \n  width="100%" \n  height="820px" \n  frameborder="0" \n  allow="fullscreen" \n  title="3D Building Estimator">\n</iframe>`;
+    return `<iframe \n  src="${getEmbedUrl(key)}" \n  width="100%" \n  height="820px" \n  frameborder="0" \n  allow="fullscreen; clipboard-write" \n  referrerpolicy="strict-origin-when-cross-origin" \n  title="3D Building Estimator">\n</iframe>`;
   };
 
   const fetchEmbedKeys = async () => {
     if (!canAccessEmbedKey) return;
     setLoadingKeys(true);
     try {
-      if (user?.role === 'superadmin' || user?.role === 'delegated' || user?.role === 'root') {
-        const res = await superAdminApi.listMyEmbedKeys();
-        setEmbedKeys(res.data?.data || []);
-      } else if (user?.role === 'admin') {
-        const res = await adminApi.listMyEmbedKeys();
-        setEmbedKeys(res.data?.data || []);
-      }
+      const apiClient = (user?.role === 'superadmin' || user?.role === 'delegated' || user?.role === 'root')
+        ? superAdminApi
+        : adminApi;
+      const res = await apiClient.listMyEmbedKeys();
+      setEmbedKeys(res.data?.data || []);
+      setEstimatorPageUrl(res.data?.estimatorPageUrl || '');
+      setAllowedOriginsText((res.data?.allowedOrigins || []).join('\n'));
+      setTenantSubdomain(res.data?.subdomain || user?.subdomain || '');
     } catch (e) {
       console.error('Error fetching embed keys:', e);
     } finally {
       setLoadingKeys(false);
+    }
+  };
+
+  const handleSaveEmbedSettings = async (e) => {
+    e.preventDefault();
+    if (!canAccessEmbedKey) return;
+    setSavingEmbedSettings(true);
+    try {
+      const apiClient = user?.role === 'admin' ? adminApi : superAdminApi;
+      const originsList = allowedOriginsText
+        .split(/[\n,]+/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const res = await apiClient.updateEmbedSettings({
+        estimatorPageUrl: estimatorPageUrl.trim(),
+        allowedOrigins: originsList
+      });
+      const updated = res.data?.data || {};
+      setEstimatorPageUrl(updated.estimatorPageUrl || '');
+      setAllowedOriginsText((updated.allowedOrigins || []).join('\n'));
+      toast.success('Client domain & origin security settings saved!');
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Failed to save embed domain settings');
+    } finally {
+      setSavingEmbedSettings(false);
     }
   };
 
@@ -138,6 +218,10 @@ export default function SettingsPage() {
       setCopiedScript(true);
       setTimeout(() => setCopiedScript(false), 2000);
       toast.success('JavaScript Embed Code copied!');
+    } else if (type === 'proxy') {
+      setCopiedProxy(true);
+      setTimeout(() => setCopiedProxy(false), 2000);
+      toast.success('Server-Side Proxy Snippet copied!');
     }
   };
 
@@ -373,6 +457,39 @@ export default function SettingsPage() {
                     </div>
                   </div>
                 </div>
+
+                <div style={{ marginTop: 16, display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    onClick={handleTestEmail}
+                    disabled={testingEmail}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 8,
+                      padding: '10px 16px',
+                      borderRadius: 8,
+                      background: 'var(--primary, #4f46e5)',
+                      color: '#fff',
+                      border: 'none',
+                      cursor: 'pointer',
+                      fontWeight: 600,
+                      fontSize: '0.88rem'
+                    }}
+                  >
+                    {testingEmail ? <Loader2 className={styles.spinner} size={16} /> : <Mail size={16} />}
+                    {testingEmail ? 'Verifying SMTP...' : 'Verify & Send Test Email'}
+                  </button>
+                  {testEmailStatus && (
+                    <span style={{
+                      fontSize: '0.85rem',
+                      fontWeight: 500,
+                      color: testEmailStatus.ok ? '#34d399' : '#f87171'
+                    }}>
+                      {testEmailStatus.message}
+                    </span>
+                  )}
+                </div>
               </div>
             </div>
           )}
@@ -519,7 +636,78 @@ export default function SettingsPage() {
                     </div>
                   </div>
 
-                  {/* Ready-to-use Embed Snippets */}
+                  {/* Client Domain & Security Settings Card */}
+                  <form
+                    onSubmit={handleSaveEmbedSettings}
+                    style={{
+                      background: 'var(--bg-surface-hover, #1e2235)',
+                      border: '1px solid var(--border, #2e354f)',
+                      borderRadius: '16px',
+                      padding: '24px'
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 8 }}>
+                      <ShieldCheck size={20} color="#34d399" />
+                      <h4 style={{ margin: 0, color: 'var(--text-primary)', fontSize: '1.05rem', fontWeight: 700 }}>
+                        Client Domain &amp; White-Label Share Security
+                      </h4>
+                    </div>
+                    <p style={{ margin: '0 0 16px', color: 'var(--text-muted)', fontSize: '0.875rem' }}>
+                      Configure your website&apos;s estimator page URL and authorized browser origins. Live Share &amp; Saved Design links will automatically use your domain, and requests from unauthorized origins are blocked.
+                    </p>
+
+                    <div className={styles.fieldGroup} style={{ marginBottom: 14 }}>
+                      <label className={styles.fieldLabel}>Client Estimator Page URL (HTTPS)</label>
+                      <input
+                        className={styles.fieldInput}
+                        type="url"
+                        value={estimatorPageUrl}
+                        onChange={(e) => setEstimatorPageUrl(e.target.value)}
+                        placeholder="https://yourdomain.com/estimator"
+                      />
+                      <span className={styles.fieldHint}>
+                        Point your website&apos;s &quot;Show on 3D&quot; button to this path (e.g. /estimator) instead of /#estimator.
+                      </span>
+                    </div>
+
+                    <div className={styles.fieldGroup} style={{ marginBottom: 16 }}>
+                      <label className={styles.fieldLabel}>Allowed Origins (one per line or comma-separated)</label>
+                      <textarea
+                        className={styles.fieldInput}
+                        rows={3}
+                        value={allowedOriginsText}
+                        onChange={(e) => setAllowedOriginsText(e.target.value)}
+                        placeholder={'https://yourdomain.com\nhttps://www.yourdomain.com'}
+                        style={{ resize: 'vertical', fontFamily: 'monospace', fontSize: '0.85rem' }}
+                      />
+                      <span className={styles.fieldHint}>
+                        HTTPS required (localhost allowed for dev). Wildcards (*) are disallowed for ISO/SOC 2 origin isolation.
+                      </span>
+                    </div>
+
+                    <button
+                      type="submit"
+                      disabled={savingEmbedSettings}
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 8,
+                        padding: '10px 18px',
+                        borderRadius: 8,
+                        background: '#059669',
+                        color: '#fff',
+                        border: 'none',
+                        cursor: 'pointer',
+                        fontWeight: 600,
+                        fontSize: '0.9rem'
+                      }}
+                    >
+                      {savingEmbedSettings ? <Loader2 className={styles.spinner} size={16} /> : <Save size={16} />}
+                      {savingEmbedSettings ? 'Saving Domain Settings...' : 'Save Domain & Origin Settings'}
+                    </button>
+                  </form>
+
+                  {/* Method 1: Smart Embed Script (Zero-Key & White-Label Share) */}
                   <div style={{
                     background: 'var(--bg-surface-hover, #1e2235)',
                     border: '1px solid var(--border, #2e354f)',
@@ -527,7 +715,113 @@ export default function SettingsPage() {
                     padding: '24px'
                   }}>
                     <h4 style={{ margin: '0 0 8px', color: 'var(--text-primary)', fontSize: '1.05rem', fontWeight: 700 }}>
-                      Method 1: Responsive iFrame Drop-In (Recommended)
+                      Method 1: Smart Embed Script (Recommended — Zero-Key &amp; White-Label Share)
+                    </h4>
+                    <p style={{ margin: '0 0 14px', color: 'var(--text-muted)', fontSize: '0.875rem' }}>
+                      Paste this snippet on your website&apos;s <code>/estimator</code> page. {effectiveSubdomain ? (
+                        <>Uses public site slug (<code>data-site=&quot;{effectiveSubdomain}&quot;</code>) with short-lived origin-bound tokens—no permanent API keys in HTML or Share URLs.</>
+                      ) : (
+                        <>Automatically forwards <code>?room=</code> and saved-design links on your domain and syncs URL state securely.</>
+                      )}
+                    </p>
+
+                    <div style={{ position: 'relative' }}>
+                      <pre style={{
+                        background: '#0f172a',
+                        color: '#34d399',
+                        padding: '16px',
+                        borderRadius: 8,
+                        fontSize: '0.85rem',
+                        overflowX: 'auto',
+                        border: '1px solid #1e293b'
+                      }}>
+                        {getScriptCode(rawGeneratedKey || embedKeys[0]?.key || embedKeys[0]?.keyPrefix || 'YOUR_EMBED_KEY')}
+                      </pre>
+                      <button
+                        onClick={() => handleCopy(getScriptCode(rawGeneratedKey || embedKeys[0]?.key || embedKeys[0]?.keyPrefix || 'YOUR_EMBED_KEY'), 'script')}
+                        style={{
+                          position: 'absolute',
+                          top: 10,
+                          right: 10,
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 6,
+                          padding: '6px 12px',
+                          borderRadius: 6,
+                          background: copiedScript ? '#059669' : '#334155',
+                          color: '#fff',
+                          border: 'none',
+                          cursor: 'pointer',
+                          fontSize: '0.8rem',
+                          fontWeight: 600
+                        }}
+                      >
+                        {copiedScript ? <CheckCircle2 size={14} /> : <Copy size={14} />}
+                        {copiedScript ? 'Copied Script Code!' : 'Copy Script'}
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Method 2: Server-Side Reverse Proxy (Enterprise Zero-Key) */}
+                  <div style={{
+                    background: 'var(--bg-surface-hover, #1e2235)',
+                    border: '1px solid var(--border, #2e354f)',
+                    borderRadius: '16px',
+                    padding: '24px'
+                  }}>
+                    <h4 style={{ margin: '0 0 8px', color: 'var(--text-primary)', fontSize: '1.05rem', fontWeight: 700 }}>
+                      Method 2: Server-Side Reverse Proxy (Enterprise Zero-Key Option)
+                    </h4>
+                    <p style={{ margin: '0 0 14px', color: 'var(--text-muted)', fontSize: '0.875rem' }}>
+                      Serve the estimator natively from your own <code>/estimator</code> route and inject <code>X-Embed-Key</code> strictly server-to-server—zero keys or external domains ever exposed to the browser.
+                    </p>
+
+                    <div style={{ position: 'relative' }}>
+                      <pre style={{
+                        background: '#0f172a',
+                        color: '#a78bfa',
+                        padding: '16px',
+                        borderRadius: 8,
+                        fontSize: '0.85rem',
+                        overflowX: 'auto',
+                        border: '1px solid #1e293b'
+                      }}>
+                        {getProxyCode(rawGeneratedKey || embedKeys[0]?.key || embedKeys[0]?.keyPrefix || 'YOUR_EMBED_KEY')}
+                      </pre>
+                      <button
+                        onClick={() => handleCopy(getProxyCode(rawGeneratedKey || embedKeys[0]?.key || embedKeys[0]?.keyPrefix || 'YOUR_EMBED_KEY'), 'proxy')}
+                        style={{
+                          position: 'absolute',
+                          top: 10,
+                          right: 10,
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 6,
+                          padding: '6px 12px',
+                          borderRadius: 6,
+                          background: copiedProxy ? '#059669' : '#334155',
+                          color: '#fff',
+                          border: 'none',
+                          cursor: 'pointer',
+                          fontSize: '0.8rem',
+                          fontWeight: 600
+                        }}
+                      >
+                        {copiedProxy ? <CheckCircle2 size={14} /> : <Copy size={14} />}
+                        {copiedProxy ? 'Copied Proxy Snippet!' : 'Copy Proxy'}
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Method 3: Ready-to-use Direct iFrame Fallback */}
+                  <div style={{
+                    background: 'var(--bg-surface-hover, #1e2235)',
+                    border: '1px solid var(--border, #2e354f)',
+                    borderRadius: '16px',
+                    padding: '24px'
+                  }}>
+                    <h4 style={{ margin: '0 0 8px', color: 'var(--text-primary)', fontSize: '1.05rem', fontWeight: 700 }}>
+                      Method 3: Direct iFrame Drop-In (Legacy Fallback)
                     </h4>
                     <p style={{ margin: '0 0 14px', color: 'var(--text-muted)', fontSize: '0.875rem' }}>
                       Copy and paste this HTML snippet into your WordPress, Webflow, Shopify, or custom website page:

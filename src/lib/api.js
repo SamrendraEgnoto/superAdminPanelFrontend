@@ -18,12 +18,6 @@ api.interceptors.request.use(
     if (typeof window !== 'undefined') {
       const token = localStorage.getItem('token')
       if (token) config.headers.Authorization = `Bearer ${token}`
-
-      // Attach the tenant passkey so the backend can unwrap the DEK and
-      // decrypt PII fields (name, email, phone) before returning them.
-      // Without this header every lead shows as raw encrypted ciphertext.
-      const passkey = localStorage.getItem('passkey')
-      if (passkey) config.headers['x-tenant-passkey'] = passkey
     }
     return config
   },
@@ -157,7 +151,9 @@ export const adminApi = {
   getBuilding: (leadId) => api.get(`/buildings/${leadId}`),
   getDashboard: () => api.get('/admin/dashboard'),
 
-  // Tenant Admin Personal Embed Keys (Admin created by Root)
+  // Tenant Admin Personal Embed Keys & Settings (Admin created by Root)
+  getEmbedSettings: () => api.get('/admin/embed-settings'),
+  updateEmbedSettings: (data) => api.put('/admin/embed-settings', data),
   listMyEmbedKeys: () => api.get('/admin/my-embed-keys'),
   generateMyEmbedKey: (scope = 'create-lead-only') => api.post('/admin/my-embed-keys', { scope }),
   rotateMyEmbedKey: (key) => api.post(`/admin/my-embed-keys/${key}/rotate`),
@@ -188,7 +184,9 @@ export const superAdminApi = {
   toggleSuperAdminStatus: (id, isActive) => api.put(`/superadmin/superadmins/${id}/status`, { isActive }),
   deleteSuperAdmin: (id) => api.delete(`/superadmin/superadmins/${id}`),
 
-  // DSA Personal Embed Keys (Delegated SA embeds 3D on their own website)
+  // DSA Personal Embed Keys & Settings (Delegated SA embeds 3D on their own website)
+  getEmbedSettings: () => api.get('/superadmin/embed-settings'),
+  updateEmbedSettings: (data) => api.put('/superadmin/embed-settings', data),
   listMyEmbedKeys: () => api.get('/superadmin/my-embed-keys'),
   generateMyEmbedKey: (scope = 'create-lead-only') => api.post('/superadmin/my-embed-keys', { scope }),
   rotateMyEmbedKey: (key) => api.post(`/superadmin/my-embed-keys/${key}/rotate`),
@@ -211,6 +209,7 @@ export const superAdminApi = {
 export const settingsApi = {
   getSettings: () => api.get('/settings'),
   updateSettings: (data) => api.put('/settings', data),
+  testEmail: (data = {}) => api.post('/settings/test-email', data),
 }
 
 // ===================== AUTH API ===================== 

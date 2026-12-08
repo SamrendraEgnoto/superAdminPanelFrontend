@@ -14,9 +14,6 @@ export default function LoginPage() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
-  const [passkey, setPasskey] = useState('');
-  const [showPasskey, setShowPasskey] = useState(false);
-  const [role, setRole] = useState('root');
   const [err, setErr] = useState(null);
   const [loading, setLoading] = useState(false);
 
@@ -89,17 +86,10 @@ export default function LoginPage() {
     setLoading(true);
 
     try {
-      const res = await login(email.trim().toLowerCase(), password.trim(), role);
+      const res = await login(email.trim().toLowerCase(), password.trim());
 
       if (res.success) {
-        // Store the passkey so it is sent with every subsequent API request
-        // via the x-tenant-passkey header — this enables PII decryption.
-        // Only admin/superadmin roles have tenant encryption.
-        if (passkey && ['admin', 'superadmin', 'root'].includes(role)) {
-          localStorage.setItem('passkey', passkey.trim());
-        } else {
-          localStorage.removeItem('passkey');
-        }
+        localStorage.removeItem('passkey');
         router.push('/');
       }
 
@@ -205,46 +195,6 @@ export default function LoginPage() {
                 </span>
               )}
             </div>
-
-            {/* ROLE (UNCHANGED) */}
-            <div className={styles.fieldGroup}>
-              <label className={styles.inputLabel}>Select Workspace Role <span className="requiredStar">*</span></label>
-              <select value={role} onChange={(e) => setRole(e.target.value)}>
-                <option value="root">Root</option>
-                <option value="superadmin">Super Admin</option>
-                <option value="admin">Admin</option>
-                <option value="user">User</option>
-              </select>
-            </div>
-
-            {/* PASSKEY — Only required for admin/superadmin/root (tenant encryption) */}
-            {['admin', 'superadmin', 'root'].includes(role) && (
-              <div className={styles.fieldGroup}>
-                <label className={styles.inputLabel}>
-                  <ShieldCheck size={14} /> Encryption Passkey <span className="requiredStar">*</span>
-                </label>
-                <div className="passwordInputWrapper">
-                  <input
-                    type={showPasskey ? 'text' : 'password'}
-                    value={passkey}
-                    onChange={(e) => setPasskey(e.target.value)}
-                    placeholder="Your tenant encryption passkey"
-                  />
-                  <button
-                    type="button"
-                    className="passwordToggleBtn"
-                    onClick={() => setShowPasskey(!showPasskey)}
-                    aria-label={showPasskey ? 'Hide passkey' : 'Show passkey'}
-                    tabIndex={-1}
-                  >
-                    {showPasskey ? <EyeOff size={16} /> : <Eye size={16} />}
-                  </button>
-                </div>
-                <span style={{ fontSize: '0.75rem', opacity: 0.6, marginTop: '4px', display: 'block' }}>
-                  Set during onboarding. Required to decrypt lead data.
-                </span>
-              </div>
-            )}
 
             <button className={styles.submitBtn} type="submit" disabled={loading}>
               {loading ? 'Authenticating...' : (<><LogIn size={18} /> Sign In</>)}

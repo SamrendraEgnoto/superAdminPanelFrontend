@@ -97,7 +97,8 @@ const normalizeRole = (roleFromBackend) => {
  
   const login = async (email, password, role) => {
     try {
-      const response = await api.post('/auth/login', { email, password, role });
+      const payload = role ? { email, password, role } : { email, password };
+      const response = await api.post('/auth/login', payload);
       const { token, role: returnedRole } = response.data;
       const normalizedRole = normalizeRole(returnedRole || role);
       localStorage.setItem('token', token);
