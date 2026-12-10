@@ -35,6 +35,10 @@ export default function SettingsPage() {
   const [savingEmbedSettings, setSavingEmbedSettings] = useState(false);
   const [testingEmail, setTestingEmail] = useState(false);
   const [testEmailStatus, setTestEmailStatus] = useState(null);
+  const [crmKeys, setCrmKeys] = useState([]);
+  const [rawCrmKey, setRawCrmKey] = useState(null);
+  const [generatingCrmKey, setGeneratingCrmKey] = useState(false);
+  const [copiedCrm, setCopiedCrm] = useState(false);
 
   const handleUpdateSetting = (category, key, value) => {
     setHasChanges(true);
@@ -127,6 +131,20 @@ export default function SettingsPage() {
     return `<iframe \n  src="${getEmbedUrl(key)}" \n  width="100%" \n  height="820px" \n  frameborder="0" \n  allow="fullscreen; clipboard-write" \n  referrerpolicy="strict-origin-when-cross-origin" \n  title="3D Building Estimator">\n</iframe>`;
   };
 
+  const getCrmApiBase = () => {
+    try {
+      return `${new URL(getEstimatorBase()).origin}/estimator/api/crm`;
+    } catch {
+      return 'https://gripestimator.com/estimator/api/crm';
+    }
+  };
+
+  const getCrmSnippet = (crmKeyValue) => {
+    const k = crmKeyValue || 'YOUR_TENANT_CRM_API_KEY';
+    const crmBase = getCrmApiBase();
+    return `# Pull tenant leads (scoped strictly to ${effectiveSubdomain || 'your tenant'})\ncurl -X GET "${crmBase}/leads?limit=100" \\\n  -H "X-CRM-API-Key: ${k}"\n\n# Incremental sync using updatedAt cursor\nGET ${crmBase}/leads?since=<ISO_TIMESTAMP>&limit=100\n\n# Acknowledge synced lead\nPOST ${crmBase}/leads/<leadId>/ack\nHeader: X-CRM-API-Key: ${k}`;
+  };
+
   const fetchEmbedKeys = async () => {
     if (!canAccessEmbedKey) return;
     setLoadingKeys(true);
@@ -134,11 +152,15 @@ export default function SettingsPage() {
       const apiClient = (user?.role === 'superadmin' || user?.role === 'delegated' || user?.role === 'root')
         ? superAdminApi
         : adminApi;
-      const res = await apiClient.listMyEmbedKeys();
-      setEmbedKeys(res.data?.data || []);
-      setEstimatorPageUrl(res.data?.estimatorPageUrl || '');
-      setAllowedOriginsText((res.data?.allowedOrigins || []).join('\n'));
-      setTenantSubdomain(res.data?.subdomain || user?.subdomain || '');
+      const [embedRes, crmRes] = await Promise.all([
+        apiClient.listMyEmbedKeys(),
+        apiClient.listMyCrmKeys().catch(() => ({ data: { data: [] } }))
+      ]);
+      setEmbedKeys(embedRes.data?.data || []);
+      setEstimatorPageUrl(embedRes.data?.estimatorPageUrl || '');
+      setAllowedOriginsText((embedRes.data?.allowedOrigins || []).join('\n'));
+      setTenantSubdomain(embedRes.data?.subdomain || user?.subdomain || '');
+      setCrmKeys(crmRes.data?.data || []);
     } catch (e) {
       console.error('Error fetching embed keys:', e);
     } finally {
@@ -204,6 +226,35 @@ export default function SettingsPage() {
     }
   };
 
+  const handleGenerateCrmKey = async () => {
+    if (!canAccessEmbedKey) return;
+    setGeneratingCrmKey(true);
+    try {
+      const apiClient = user?.role === 'admin' ? adminApi : superAdminApi;
+      const res = await apiClient.generateMyCrmKey();
+      const newKey = res.data?.data?.key;
+      setRawCrmKey(newKey || null);
+      toast.success('CRM API Key generated! Copy it now — it will only be shown once.');
+      fetchEmbedKeys();
+    } catch (e) {
+      toast.error(e.response?.data?.message || 'Failed to generate CRM API key');
+    } finally {
+      setGeneratingCrmKey(false);
+    }
+  };
+
+  const handleRevokeCrmKey = async (keyId) => {
+    if (!canAccessEmbedKey || !keyId) return;
+    try {
+      const apiClient = user?.role === 'admin' ? adminApi : superAdminApi;
+      await apiClient.revokeMyCrmKey(keyId);
+      toast.success('CRM API Key revoked.');
+      fetchEmbedKeys();
+    } catch (e) {
+      toast.error(e.response?.data?.message || 'Failed to revoke CRM API key');
+    }
+  };
+
   const handleCopy = (text, type) => {
     navigator.clipboard.writeText(text);
     if (type === 'key') {
@@ -222,6 +273,10 @@ export default function SettingsPage() {
       setCopiedProxy(true);
       setTimeout(() => setCopiedProxy(false), 2000);
       toast.success('Server-Side Proxy Snippet copied!');
+    } else if (type === 'crm') {
+      setCopiedCrm(true);
+      setTimeout(() => setCopiedCrm(false), 2000);
+      toast.success('CRM API instructions copied!');
     }
   };
 
@@ -860,6 +915,138 @@ export default function SettingsPage() {
                       >
                         {copiedIframe ? <CheckCircle2 size={14} /> : <Copy size={14} />}
                         {copiedIframe ? 'Copied iFrame Code!' : 'Copy Code'}
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Multi-Tenant CRM Pull API Integration */}
+                  <div style={{
+                    background: 'var(--bg-surface-hover, #1e2235)',
+                    border: '1px solid var(--border, #2e354f)',
+                    borderRadius: '16px',
+                    padding: '24px'
+                  }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap', marginBottom: 10 }}>
+                      <div>
+                        <h4 style={{ margin: '0 0 4px', color: 'var(--text-primary)', fontSize: '1.05rem', fontWeight: 700 }}>
+                          CRM Lead Pull API (Tenant-Isolated &amp; Audit-Logged)
+                        </h4>
+                        <p style={{ margin: 0, color: 'var(--text-muted)', fontSize: '0.875rem' }}>
+                          Share this tenant-scoped API key with your CRM to pull only your consented leads. Keys are shown only once at creation.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleGenerateCrmKey}
+                        disabled={generatingCrmKey}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 8,
+                          padding: '10px 16px',
+                          borderRadius: 8,
+                          background: '#0ea5e9',
+                          color: '#fff',
+                          border: 'none',
+                          cursor: 'pointer',
+                          fontWeight: 600,
+                          fontSize: '0.88rem'
+                        }}
+                      >
+                        {generatingCrmKey ? <Loader2 className={styles.spinner} size={16} /> : <Key size={16} />}
+                        Generate CRM API Key
+                      </button>
+                    </div>
+
+                    {rawCrmKey && (
+                      <div style={{
+                        marginBottom: 14,
+                        padding: '12px 14px',
+                        borderRadius: 8,
+                        background: 'rgba(16, 185, 129, 0.12)',
+                        border: '1px solid rgba(16, 185, 129, 0.35)',
+                        fontSize: '0.85rem',
+                        wordBreak: 'break-all'
+                      }}>
+                        <strong style={{ color: '#34d399', display: 'block', marginBottom: 4 }}>
+                          New CRM API Key (copy now — hidden after reload):
+                        </strong>
+                        <code>{rawCrmKey}</code>
+                      </div>
+                    )}
+
+                    {crmKeys.length > 0 && (
+                      <div style={{ marginBottom: 14, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                        {crmKeys.map((ck) => (
+                          <div key={ck._id || ck.keyPrefix} style={{
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            alignItems: 'center',
+                            padding: '8px 12px',
+                            borderRadius: 8,
+                            background: '#0f172a',
+                            border: '1px solid #1e293b',
+                            fontSize: '0.82rem'
+                          }}>
+                            <span>
+                              <code>{ck.keyPrefix}</code> — {ck.isActive ? 'Active' : 'Revoked/Expired'}
+                            </span>
+                            {ck.isActive && (
+                              <button
+                                type="button"
+                                onClick={() => handleRevokeCrmKey(ck._id)}
+                                style={{
+                                  padding: '4px 10px',
+                                  borderRadius: 6,
+                                  background: '#7f1d1d',
+                                  color: '#fecaca',
+                                  border: 'none',
+                                  cursor: 'pointer',
+                                  fontSize: '0.78rem'
+                                }}
+                              >
+                                Revoke
+                              </button>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    <div style={{ position: 'relative' }}>
+                      <pre style={{
+                        background: '#0f172a',
+                        color: '#facc15',
+                        padding: '16px',
+                        borderRadius: 8,
+                        fontSize: '0.83rem',
+                        overflowX: 'auto',
+                        border: '1px solid #1e293b'
+                      }}>
+                        {getCrmSnippet(rawCrmKey || crmKeys.find((k) => k.isActive)?.keyPrefix)}
+                      </pre>
+                      <button
+                        type="button"
+                        onClick={() => handleCopy(getCrmSnippet(rawCrmKey || crmKeys.find((k) => k.isActive)?.keyPrefix), 'crm')}
+                        style={{
+                          position: 'absolute',
+                          top: 10,
+                          right: 10,
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 6,
+                          padding: '6px 12px',
+                          borderRadius: 6,
+                          background: copiedCrm ? '#059669' : '#334155',
+                          color: '#fff',
+                          border: 'none',
+                          cursor: 'pointer',
+                          fontSize: '0.8rem',
+                          fontWeight: 600
+                        }}
+                      >
+                        {copiedCrm ? <CheckCircle2 size={14} /> : <Copy size={14} />}
+                        {copiedCrm ? 'Copied CRM API!' : 'Copy CRM API'}
                       </button>
                     </div>
                   </div>

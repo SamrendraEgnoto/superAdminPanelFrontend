@@ -158,6 +158,10 @@ export const adminApi = {
   generateMyEmbedKey: (scope = 'create-lead-only') => api.post('/admin/my-embed-keys', { scope }),
   rotateMyEmbedKey: (key) => api.post(`/admin/my-embed-keys/${key}/rotate`),
   revokeMyEmbedKey: (key) => api.delete(`/admin/my-embed-keys/${key}/revoke`),
+  listMyCrmKeys: () => api.get('/admin/my-crm-keys'),
+  generateMyCrmKey: () => api.post('/admin/my-crm-keys'),
+  rotateMyCrmKey: (keyId) => api.post(`/admin/my-crm-keys/${keyId}/rotate`),
+  revokeMyCrmKey: (keyId) => api.delete(`/admin/my-crm-keys/${keyId}/revoke`),
 }
 
 // ===================== SUPER ADMIN API ======================
@@ -191,6 +195,10 @@ export const superAdminApi = {
   generateMyEmbedKey: (scope = 'create-lead-only') => api.post('/superadmin/my-embed-keys', { scope }),
   rotateMyEmbedKey: (key) => api.post(`/superadmin/my-embed-keys/${key}/rotate`),
   revokeMyEmbedKey: (key) => api.delete(`/superadmin/my-embed-keys/${key}/revoke`),
+  listMyCrmKeys: () => api.get('/superadmin/my-crm-keys'),
+  generateMyCrmKey: () => api.post('/superadmin/my-crm-keys'),
+  rotateMyCrmKey: (keyId) => api.post(`/superadmin/my-crm-keys/${keyId}/rotate`),
+  revokeMyCrmKey: (keyId) => api.delete(`/superadmin/my-crm-keys/${keyId}/revoke`),
 
   // DSA Lead Management & Sharing
   getDsaLeads: (params = {}) => api.get('/superadmin/leads', { params }),
