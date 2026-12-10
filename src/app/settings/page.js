@@ -25,9 +25,7 @@ export default function SettingsPage() {
   const [loadingKeys, setLoadingKeys] = useState(false);
   const [generatingKey, setGeneratingKey] = useState(false);
   const [copiedKey, setCopiedKey] = useState(false);
-  const [copiedIframe, setCopiedIframe] = useState(false);
   const [copiedScript, setCopiedScript] = useState(false);
-  const [copiedProxy, setCopiedProxy] = useState(false);
   const [rawGeneratedKey, setRawGeneratedKey] = useState(null);
   const [estimatorPageUrl, setEstimatorPageUrl] = useState('');
   const [allowedOriginsText, setAllowedOriginsText] = useState('');
@@ -106,12 +104,9 @@ export default function SettingsPage() {
     return `${apiBase}/api/bridge/embed.js`;
   };
 
-  const getEmbedUrl = (key) => {
-    const k = key || 'YOUR_EMBED_KEY';
-    return `${getEstimatorBase()}/?tenant=${encodeURIComponent(k)}`;
-  };
-
   const effectiveSubdomain = (tenantSubdomain || user?.subdomain || '').trim();
+  const activeEmbedKey = embedKeys.find((k) => k?.isActive !== false);
+  const hasActiveEmbedKey = Boolean(rawGeneratedKey || activeEmbedKey);
 
   const getScriptCode = (key) => {
     const k = key || 'YOUR_EMBED_KEY';
@@ -119,16 +114,6 @@ export default function SettingsPage() {
       ? `  data-site="${effectiveSubdomain}"`
       : `  data-tenant="${k}"`;
     return `<div id="grip-estimator"></div>\n<script\n  src="${getEmbedScriptUrl()}"\n${identityAttr}\n  data-estimator-url="${getEstimatorBase()}"\n  async>\n</script>`;
-  };
-
-  const getProxyCode = (key) => {
-    const k = key || 'YOUR_EMBED_KEY';
-    const base = getEstimatorBase();
-    return `// Option A — next.config.mjs (Next.js / Vercel Reverse Proxy on /estimator)\nasync rewrites() {\n  return [\n    {\n      source: '/estimator/:path*',\n      destination: '${base}/:path*'\n    }\n  ];\n}\n\n# Option B — Nginx server-to-server proxy (keeps secret key strictly server-side)\nlocation /estimator/ {\n  proxy_pass ${base}/;\n  proxy_set_header X-Embed-Key "${k}";\n  proxy_set_header Origin $scheme://$host;\n}`;
-  };
-
-  const getIframeCode = (key) => {
-    return `<iframe \n  src="${getEmbedUrl(key)}" \n  width="100%" \n  height="820px" \n  frameborder="0" \n  allow="fullscreen; clipboard-write" \n  referrerpolicy="strict-origin-when-cross-origin" \n  title="3D Building Estimator">\n</iframe>`;
   };
 
   const getCrmApiBase = () => {
@@ -139,10 +124,45 @@ export default function SettingsPage() {
     }
   };
 
-  const getCrmSnippet = (crmKeyValue) => {
+  const getCrmEndpoints = (crmKeyValue) => {
     const k = crmKeyValue || 'YOUR_TENANT_CRM_API_KEY';
     const crmBase = getCrmApiBase();
-    return `# Pull tenant leads (scoped strictly to ${effectiveSubdomain || 'your tenant'})\ncurl -X GET "${crmBase}/leads?limit=100" \\\n  -H "X-CRM-API-Key: ${k}"\n\n# Incremental sync using updatedAt cursor\nGET ${crmBase}/leads?since=<ISO_TIMESTAMP>&limit=100\n\n# Acknowledge synced lead\nPOST ${crmBase}/leads/<leadId>/ack\nHeader: X-CRM-API-Key: ${k}`;
+    return [
+      {
+        title: `1. Pull Tenant Leads (Scoped to ${effectiveSubdomain || 'your tenant'})`,
+        method: 'GET',
+        url: `${crmBase}/leads?limit=100`,
+        request: `Headers:\n  X-CRM-API-Key: ${k}\n\nQuery Params:\n  limit=100 (optional, max 200)\n  status=new (optional filter)`,
+        response: `{\n  "success": true,\n  "data": [\n    {\n      "leadId": "faf7b593-faca-4d7b-af4c-e747c1bd42f0",\n      "provider": "${effectiveSubdomain || 'your-tenant'}",\n      "status": "new",\n      "firstName": "John",\n      "lastName": "Doe",\n      "fullName": "John Doe",\n      "email": "customer@example.com",\n      "phone": "5550199999",\n      "leadValue": 8295,\n      "consent": { "given": true, "textVersion": "v1" },\n      "buildingSpecifications": { "...": "..." },\n      "buildingAttributes": { "...": "..." }\n    }\n  ],\n  "pagination": { "count": 1, "hasMore": false, "nextCursor": null }\n}`
+      },
+      {
+        title: '2. Incremental Sync (By updatedAt Timestamp)',
+        method: 'GET',
+        url: `${crmBase}/leads?since=<ISO_TIMESTAMP>&limit=100`,
+        request: `Headers:\n  X-CRM-API-Key: ${k}\n\nQuery Params:\n  since=2026-12-10T00:00:00.000Z (ISO-8601, inclusive on updatedAt)\n  before=<ISO_TIMESTAMP> (optional cursor for pagination)\n  limit=100 (optional, max 200)`,
+        response: `{\n  "success": true,\n  "data": [ /* leads updated on or after since */ ],\n  "pagination": { "count": 1, "hasMore": false, "nextCursor": null }\n}`
+      },
+      {
+        title: '3. Get Single Lead by leadId',
+        method: 'GET',
+        url: `${crmBase}/leads/<leadId>`,
+        request: `Headers:\n  X-CRM-API-Key: ${k}`,
+        response: `{\n  "success": true,\n  "data": {\n    "leadId": "<leadId>",\n    "status": "new",\n    "...": "..."\n  }\n}`
+      },
+      {
+        title: '4. Acknowledge Synced Lead',
+        method: 'POST',
+        url: `${crmBase}/leads/<leadId>/ack`,
+        request: `Headers:\n  X-CRM-API-Key: ${k}\n  Content-Type: application/json\n\nBody:\n{\n  "externalId": "<YOUR_CRM_RECORD_ID>"\n}`,
+        response: `{\n  "success": true,\n  "message": "Lead acknowledged."\n}`
+      }
+    ];
+  };
+
+  const getCrmSnippet = (crmKeyValue) => {
+    return getCrmEndpoints(crmKeyValue)
+      .map((ep) => `${ep.title}\nMETHOD - ${ep.method}\nURL - ${ep.url}\nREQUEST -\n${ep.request}\nRESPONSE -\n${ep.response}`)
+      .join('\n\n----------------------------------------\n\n');
   };
 
   const fetchEmbedKeys = async () => {
@@ -261,18 +281,10 @@ export default function SettingsPage() {
       setCopiedKey(true);
       setTimeout(() => setCopiedKey(false), 2000);
       toast.success('Embed Key copied to clipboard!');
-    } else if (type === 'iframe') {
-      setCopiedIframe(true);
-      setTimeout(() => setCopiedIframe(false), 2000);
-      toast.success('iFrame Embed Code copied!');
     } else if (type === 'script') {
       setCopiedScript(true);
       setTimeout(() => setCopiedScript(false), 2000);
       toast.success('JavaScript Embed Code copied!');
-    } else if (type === 'proxy') {
-      setCopiedProxy(true);
-      setTimeout(() => setCopiedProxy(false), 2000);
-      toast.success('Server-Side Proxy Snippet copied!');
     } else if (type === 'crm') {
       setCopiedCrm(true);
       setTimeout(() => setCopiedCrm(false), 2000);
@@ -561,137 +573,7 @@ export default function SettingsPage() {
                 </div>
               ) : (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
-                  {/* Current Key Card */}
-                  <div style={{
-                    background: 'var(--bg-surface-hover, #1e2235)',
-                    border: '1px solid var(--border, #2e354f)',
-                    borderRadius: '16px',
-                    padding: '24px'
-                  }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                        <Key size={20} color="var(--primary, #4f46e5)" />
-                        <span style={{ fontWeight: 700, fontSize: '1.1rem', color: 'var(--text-primary)' }}>Active Embed Key</span>
-                      </div>
-                      <span style={{
-                        padding: '4px 10px',
-                        borderRadius: 6,
-                        fontSize: '0.8rem',
-                        fontWeight: 600,
-                        background: (rawGeneratedKey || embedKeys.length > 0) ? '#064e3b' : '#374151',
-                        color: (rawGeneratedKey || embedKeys.length > 0) ? '#34d399' : '#9ca3af'
-                      }}>
-                        {(rawGeneratedKey || embedKeys.length > 0) ? 'Active' : 'No Key Generated'}
-                      </span>
-                    </div>
-
-                    {rawGeneratedKey ? (
-                      <div style={{ marginBottom: 16 }}>
-                        <div style={{ fontSize: '0.85rem', color: '#38bdf8', marginBottom: 6, fontWeight: 600 }}>
-                          ✨ Newly Generated Key (Save this now!):
-                        </div>
-                        <div style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: 10,
-                          background: 'rgba(0,0,0,0.3)',
-                          padding: '12px 16px',
-                          borderRadius: 8,
-                          border: '1px solid #0284c7'
-                        }}>
-                          <code style={{ fontSize: '0.95rem', color: '#f8fafc', wordBreak: 'break-all', flex: 1 }}>
-                            {rawGeneratedKey}
-                          </code>
-                          <button
-                            onClick={() => handleCopy(rawGeneratedKey, 'key')}
-                            style={{
-                              display: 'flex',
-                              alignItems: 'center',
-                              gap: 6,
-                              padding: '8px 14px',
-                              borderRadius: 6,
-                              background: copiedKey ? '#059669' : 'var(--primary, #4f46e5)',
-                              color: '#fff',
-                              border: 'none',
-                              cursor: 'pointer',
-                              fontWeight: 600,
-                              fontSize: '0.85rem'
-                            }}
-                          >
-                            {copiedKey ? <CheckCircle2 size={16} /> : <Copy size={16} />}
-                            {copiedKey ? 'Copied!' : 'Copy Key'}
-                          </button>
-                        </div>
-                      </div>
-                    ) : embedKeys.length > 0 ? (
-                      <div style={{ marginBottom: 16 }}>
-                        <div style={{ fontSize: '0.85rem', color: 'var(--text-muted)', marginBottom: 6 }}>
-                          Active Key Prefix (Scope: {embedKeys[0].scope || 'create-lead-only'}):
-                        </div>
-                        <div style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: 10,
-                          background: 'rgba(0,0,0,0.25)',
-                          padding: '12px 16px',
-                          borderRadius: 8,
-                          border: '1px solid var(--border)'
-                        }}>
-                          <code style={{ fontSize: '0.95rem', color: '#94a3b8', wordBreak: 'break-all', flex: 1 }}>
-                            {embedKeys[0].key || embedKeys[0].keyPrefix || 'Active Key Configured'}
-                          </code>
-                          <button
-                            onClick={() => handleCopy(embedKeys[0].key || embedKeys[0].keyPrefix, 'key')}
-                            style={{
-                              display: 'flex',
-                              alignItems: 'center',
-                              gap: 6,
-                              padding: '8px 14px',
-                              borderRadius: 6,
-                              background: copiedKey ? '#059669' : 'var(--primary, #4f46e5)',
-                              color: '#fff',
-                              border: 'none',
-                              cursor: 'pointer',
-                              fontWeight: 600,
-                              fontSize: '0.85rem'
-                            }}
-                          >
-                            {copiedKey ? <CheckCircle2 size={16} /> : <Copy size={16} />}
-                            {copiedKey ? 'Copied!' : 'Copy'}
-                          </button>
-                        </div>
-                      </div>
-                    ) : (
-                      <div style={{ padding: '16px 0', color: 'var(--text-muted)', fontSize: '0.95rem' }}>
-                        You do not have an active 3D embed key yet. Generate one below to start receiving quotes from your website.
-                      </div>
-                    )}
-
-                    <div style={{ display: 'flex', gap: 12, marginTop: 16 }}>
-                      <button
-                        onClick={handleGenerateKey}
-                        disabled={generatingKey}
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: 8,
-                          padding: '10px 18px',
-                          borderRadius: 8,
-                          background: 'var(--primary, #4f46e5)',
-                          color: '#fff',
-                          border: 'none',
-                          cursor: 'pointer',
-                          fontWeight: 600,
-                          fontSize: '0.9rem'
-                        }}
-                      >
-                        {generatingKey ? <Loader2 className={styles.spinner} size={16} /> : <Sparkles size={16} />}
-                        {embedKeys.length > 0 ? 'Generate New / Rotate Key' : 'Generate 3D Embed Key'}
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Client Domain & Security Settings Card */}
+                  {/* Step 1: Client Domain & Security Settings Card */}
                   <form
                     onSubmit={handleSaveEmbedSettings}
                     style={{
@@ -701,14 +583,26 @@ export default function SettingsPage() {
                       padding: '24px'
                     }}
                   >
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 8 }}>
-                      <ShieldCheck size={20} color="#34d399" />
-                      <h4 style={{ margin: 0, color: 'var(--text-primary)', fontSize: '1.05rem', fontWeight: 700 }}>
-                        Client Domain &amp; White-Label Share Security
-                      </h4>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 8, flexWrap: 'wrap' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                        <ShieldCheck size={20} color="#34d399" />
+                        <h4 style={{ margin: 0, color: 'var(--text-primary)', fontSize: '1.05rem', fontWeight: 700 }}>
+                          Step 1: Client Domain &amp; White-Label Share Security
+                        </h4>
+                      </div>
+                      <span style={{
+                        padding: '4px 10px',
+                        borderRadius: 6,
+                        fontSize: '0.78rem',
+                        fontWeight: 700,
+                        background: 'rgba(52, 211, 153, 0.14)',
+                        color: '#34d399'
+                      }}>
+                        STEP 1
+                      </span>
                     </div>
                     <p style={{ margin: '0 0 16px', color: 'var(--text-muted)', fontSize: '0.875rem' }}>
-                      Configure your website&apos;s estimator page URL and authorized browser origins. Live Share &amp; Saved Design links will automatically use your domain, and requests from unauthorized origins are blocked.
+                      Configure your website&apos;s estimator page URL and authorized browser origins first. Live Share &amp; Saved Design links will automatically use your domain, and requests from unauthorized origins are blocked.
                     </p>
 
                     <div className={styles.fieldGroup} style={{ marginBottom: 14 }}>
@@ -762,200 +656,292 @@ export default function SettingsPage() {
                     </button>
                   </form>
 
-                  {/* Method 1: Smart Embed Script (Zero-Key & White-Label Share) */}
+                  {/* Step 2: Current Key Card */}
                   <div style={{
                     background: 'var(--bg-surface-hover, #1e2235)',
                     border: '1px solid var(--border, #2e354f)',
                     borderRadius: '16px',
                     padding: '24px'
                   }}>
-                    <h4 style={{ margin: '0 0 8px', color: 'var(--text-primary)', fontSize: '1.05rem', fontWeight: 700 }}>
-                      Method 1: Smart Embed Script (Recommended — Zero-Key &amp; White-Label Share)
-                    </h4>
-                    <p style={{ margin: '0 0 14px', color: 'var(--text-muted)', fontSize: '0.875rem' }}>
-                      Paste this snippet on your website&apos;s <code>/estimator</code> page. {effectiveSubdomain ? (
-                        <>Uses public site slug (<code>data-site=&quot;{effectiveSubdomain}&quot;</code>) with short-lived origin-bound tokens—no permanent API keys in HTML or Share URLs.</>
-                      ) : (
-                        <>Automatically forwards <code>?room=</code> and saved-design links on your domain and syncs URL state securely.</>
-                      )}
-                    </p>
-
-                    <div style={{ position: 'relative' }}>
-                      <pre style={{
-                        background: '#0f172a',
-                        color: '#34d399',
-                        padding: '16px',
-                        borderRadius: 8,
-                        fontSize: '0.85rem',
-                        overflowX: 'auto',
-                        border: '1px solid #1e293b'
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16, gap: 10, flexWrap: 'wrap' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                        <Key size={20} color="var(--primary, #4f46e5)" />
+                        <span style={{ fontWeight: 700, fontSize: '1.1rem', color: 'var(--text-primary)' }}>
+                          Step 2: Active Embed Key
+                        </span>
+                      </div>
+                      <span style={{
+                        padding: '4px 10px',
+                        borderRadius: 6,
+                        fontSize: '0.8rem',
+                        fontWeight: 600,
+                        background: hasActiveEmbedKey ? '#064e3b' : '#374151',
+                        color: hasActiveEmbedKey ? '#34d399' : '#9ca3af'
                       }}>
-                        {getScriptCode(rawGeneratedKey || embedKeys[0]?.key || embedKeys[0]?.keyPrefix || 'YOUR_EMBED_KEY')}
-                      </pre>
-                      <button
-                        onClick={() => handleCopy(getScriptCode(rawGeneratedKey || embedKeys[0]?.key || embedKeys[0]?.keyPrefix || 'YOUR_EMBED_KEY'), 'script')}
-                        style={{
-                          position: 'absolute',
-                          top: 10,
-                          right: 10,
+                        {hasActiveEmbedKey ? 'Active' : 'No Key Generated'}
+                      </span>
+                    </div>
+
+                    {rawGeneratedKey ? (
+                      <div style={{ marginBottom: 16 }}>
+                        <div style={{ fontSize: '0.85rem', color: '#38bdf8', marginBottom: 6, fontWeight: 600 }}>
+                          ✨ Newly Generated Key (Save this now!):
+                        </div>
+                        <div style={{
                           display: 'flex',
                           alignItems: 'center',
-                          gap: 6,
-                          padding: '6px 12px',
-                          borderRadius: 6,
-                          background: copiedScript ? '#059669' : '#334155',
+                          gap: 10,
+                          background: 'rgba(0,0,0,0.3)',
+                          padding: '12px 16px',
+                          borderRadius: 8,
+                          border: '1px solid #0284c7'
+                        }}>
+                          <code style={{ fontSize: '0.95rem', color: '#f8fafc', wordBreak: 'break-all', flex: 1 }}>
+                            {rawGeneratedKey}
+                          </code>
+                          <button
+                            onClick={() => handleCopy(rawGeneratedKey, 'key')}
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: 6,
+                              padding: '8px 14px',
+                              borderRadius: 6,
+                              background: copiedKey ? '#059669' : 'var(--primary, #4f46e5)',
+                              color: '#fff',
+                              border: 'none',
+                              cursor: 'pointer',
+                              fontWeight: 600,
+                              fontSize: '0.85rem'
+                            }}
+                          >
+                            {copiedKey ? <CheckCircle2 size={16} /> : <Copy size={16} />}
+                            {copiedKey ? 'Copied!' : 'Copy Key'}
+                          </button>
+                        </div>
+                      </div>
+                    ) : activeEmbedKey ? (
+                      <div style={{ marginBottom: 16 }}>
+                        <div style={{ fontSize: '0.85rem', color: 'var(--text-muted)', marginBottom: 6 }}>
+                          Active Key Prefix (Scope: {activeEmbedKey.scope || 'create-lead-only'}):
+                        </div>
+                        <div style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 10,
+                          background: 'rgba(0,0,0,0.25)',
+                          padding: '12px 16px',
+                          borderRadius: 8,
+                          border: '1px solid var(--border)'
+                        }}>
+                          <code style={{ fontSize: '0.95rem', color: '#94a3b8', wordBreak: 'break-all', flex: 1 }}>
+                            {activeEmbedKey.key || activeEmbedKey.keyPrefix || 'Active Key Configured'}
+                          </code>
+                          <button
+                            onClick={() => handleCopy(activeEmbedKey.key || activeEmbedKey.keyPrefix, 'key')}
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: 6,
+                              padding: '8px 14px',
+                              borderRadius: 6,
+                              background: copiedKey ? '#059669' : 'var(--primary, #4f46e5)',
+                              color: '#fff',
+                              border: 'none',
+                              cursor: 'pointer',
+                              fontWeight: 600,
+                              fontSize: '0.85rem'
+                            }}
+                          >
+                            {copiedKey ? <CheckCircle2 size={16} /> : <Copy size={16} />}
+                            {copiedKey ? 'Copied!' : 'Copy'}
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div style={{ padding: '16px 0', color: 'var(--text-muted)', fontSize: '0.95rem' }}>
+                        You do not have an active 3D embed key yet. Save your domain settings in Step 1, then click <strong>Generate 3D Embed Key</strong> below to unlock your Smart Embed Script.
+                      </div>
+                    )}
+
+                    <div style={{ display: 'flex', gap: 12, marginTop: 16 }}>
+                      <button
+                        onClick={handleGenerateKey}
+                        disabled={generatingKey}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 8,
+                          padding: '10px 18px',
+                          borderRadius: 8,
+                          background: 'var(--primary, #4f46e5)',
                           color: '#fff',
                           border: 'none',
                           cursor: 'pointer',
-                          fontSize: '0.8rem',
-                          fontWeight: 600
+                          fontWeight: 600,
+                          fontSize: '0.9rem'
                         }}
                       >
-                        {copiedScript ? <CheckCircle2 size={14} /> : <Copy size={14} />}
-                        {copiedScript ? 'Copied Script Code!' : 'Copy Script'}
+                        {generatingKey ? <Loader2 className={styles.spinner} size={16} /> : <Sparkles size={16} />}
+                        {hasActiveEmbedKey ? 'Generate New / Rotate Key' : 'Generate 3D Embed Key'}
                       </button>
                     </div>
                   </div>
 
-                  {/* Method 2: Server-Side Reverse Proxy (Enterprise Zero-Key) */}
+                  {/* Step 3: Smart Embed Script (Zero-Key & White-Label Share) */}
                   <div style={{
                     background: 'var(--bg-surface-hover, #1e2235)',
                     border: '1px solid var(--border, #2e354f)',
                     borderRadius: '16px',
                     padding: '24px'
                   }}>
-                    <h4 style={{ margin: '0 0 8px', color: 'var(--text-primary)', fontSize: '1.05rem', fontWeight: 700 }}>
-                      Method 2: Server-Side Reverse Proxy (Enterprise Zero-Key Option)
-                    </h4>
-                    <p style={{ margin: '0 0 14px', color: 'var(--text-muted)', fontSize: '0.875rem' }}>
-                      Serve the estimator natively from your own <code>/estimator</code> route and inject <code>X-Embed-Key</code> strictly server-to-server—zero keys or external domains ever exposed to the browser.
-                    </p>
-
-                    <div style={{ position: 'relative' }}>
-                      <pre style={{
-                        background: '#0f172a',
-                        color: '#a78bfa',
-                        padding: '16px',
-                        borderRadius: 8,
-                        fontSize: '0.85rem',
-                        overflowX: 'auto',
-                        border: '1px solid #1e293b'
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 8, flexWrap: 'wrap' }}>
+                      <h4 style={{ margin: 0, color: 'var(--text-primary)', fontSize: '1.05rem', fontWeight: 700 }}>
+                        Step 3: Smart Embed Script (Recommended — Zero-Key &amp; White-Label Share)
+                      </h4>
+                      <span style={{
+                        padding: '4px 10px',
+                        borderRadius: 6,
+                        fontSize: '0.78rem',
+                        fontWeight: 700,
+                        background: hasActiveEmbedKey ? 'rgba(56, 189, 248, 0.14)' : '#374151',
+                        color: hasActiveEmbedKey ? '#38bdf8' : '#9ca3af'
                       }}>
-                        {getProxyCode(rawGeneratedKey || embedKeys[0]?.key || embedKeys[0]?.keyPrefix || 'YOUR_EMBED_KEY')}
-                      </pre>
-                      <button
-                        onClick={() => handleCopy(getProxyCode(rawGeneratedKey || embedKeys[0]?.key || embedKeys[0]?.keyPrefix || 'YOUR_EMBED_KEY'), 'proxy')}
-                        style={{
-                          position: 'absolute',
-                          top: 10,
-                          right: 10,
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: 6,
-                          padding: '6px 12px',
-                          borderRadius: 6,
-                          background: copiedProxy ? '#059669' : '#334155',
-                          color: '#fff',
-                          border: 'none',
-                          cursor: 'pointer',
-                          fontSize: '0.8rem',
-                          fontWeight: 600
-                        }}
-                      >
-                        {copiedProxy ? <CheckCircle2 size={14} /> : <Copy size={14} />}
-                        {copiedProxy ? 'Copied Proxy Snippet!' : 'Copy Proxy'}
-                      </button>
+                        {hasActiveEmbedKey ? 'READY TO EMBED' : 'LOCKED UNTIL KEY GENERATED'}
+                      </span>
                     </div>
+
+                    {hasActiveEmbedKey ? (
+                      <>
+                        <p style={{ margin: '0 0 14px', color: 'var(--text-muted)', fontSize: '0.875rem' }}>
+                          Paste this snippet on your website&apos;s <code>/estimator</code> page. {effectiveSubdomain ? (
+                            <>Uses public site slug (<code>data-site=&quot;{effectiveSubdomain}&quot;</code>) with short-lived origin-bound tokens—no permanent API keys in HTML or Share URLs.</>
+                          ) : (
+                            <>Automatically forwards <code>?room=</code> and saved-design links on your domain and syncs URL state securely.</>
+                          )}
+                        </p>
+
+                        <div style={{ position: 'relative' }}>
+                          <pre style={{
+                            background: '#0f172a',
+                            color: '#34d399',
+                            padding: '16px',
+                            borderRadius: 8,
+                            fontSize: '0.85rem',
+                            overflowX: 'auto',
+                            border: '1px solid #1e293b'
+                          }}>
+                            {getScriptCode(rawGeneratedKey || activeEmbedKey?.key || activeEmbedKey?.keyPrefix)}
+                          </pre>
+                          <button
+                            onClick={() => handleCopy(getScriptCode(rawGeneratedKey || activeEmbedKey?.key || activeEmbedKey?.keyPrefix), 'script')}
+                            style={{
+                              position: 'absolute',
+                              top: 10,
+                              right: 10,
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: 6,
+                              padding: '6px 12px',
+                              borderRadius: 6,
+                              background: copiedScript ? '#059669' : '#334155',
+                              color: '#fff',
+                              border: 'none',
+                              cursor: 'pointer',
+                              fontSize: '0.8rem',
+                              fontWeight: 600
+                            }}
+                          >
+                            {copiedScript ? <CheckCircle2 size={14} /> : <Copy size={14} />}
+                            {copiedScript ? 'Copied Script Code!' : 'Copy Script'}
+                          </button>
+                        </div>
+                      </>
+                    ) : (
+                      <div style={{
+                        background: 'rgba(15, 23, 42, 0.7)',
+                        border: '1px dashed var(--border, #334155)',
+                        borderRadius: 12,
+                        padding: '18px 20px',
+                        marginTop: 8
+                      }}>
+                        <div style={{ fontWeight: 600, color: 'var(--text-primary)', marginBottom: 10, fontSize: '0.95rem' }}>
+                          Complete these steps to reveal your Smart Embed Script:
+                        </div>
+                        <ol style={{ margin: 0, paddingLeft: 20, color: 'var(--text-muted)', fontSize: '0.88rem', lineHeight: 1.7 }}>
+                          <li>
+                            <strong>Step 1 — Save Domain &amp; Origins:</strong> Enter your website&apos;s <code>/estimator</code> HTTPS URL and allowed origins above, then click <strong>Save Domain &amp; Origin Settings</strong>.
+                          </li>
+                          <li>
+                            <strong>Step 2 — Generate Embed Key:</strong> Click <strong>Generate 3D Embed Key</strong> in Step 2 above.
+                          </li>
+                          <li>
+                            <strong>Step 3 — Copy &amp; Paste Script:</strong> Your personalized embed script snippet will appear right here as soon as your key is generated.
+                          </li>
+                        </ol>
+                      </div>
+                    )}
                   </div>
 
-                  {/* Method 3: Ready-to-use Direct iFrame Fallback */}
+                  {/* GRIPP CRM Lead Pull API Integration */}
                   <div style={{
                     background: 'var(--bg-surface-hover, #1e2235)',
                     border: '1px solid var(--border, #2e354f)',
                     borderRadius: '16px',
                     padding: '24px'
                   }}>
-                    <h4 style={{ margin: '0 0 8px', color: 'var(--text-primary)', fontSize: '1.05rem', fontWeight: 700 }}>
-                      Method 3: Direct iFrame Drop-In (Legacy Fallback)
-                    </h4>
-                    <p style={{ margin: '0 0 14px', color: 'var(--text-muted)', fontSize: '0.875rem' }}>
-                      Copy and paste this HTML snippet into your WordPress, Webflow, Shopify, or custom website page:
-                    </p>
-
-                    <div style={{ position: 'relative' }}>
-                      <pre style={{
-                        background: '#0f172a',
-                        color: '#38bdf8',
-                        padding: '16px',
-                        borderRadius: 8,
-                        fontSize: '0.85rem',
-                        overflowX: 'auto',
-                        border: '1px solid #1e293b'
-                      }}>
-                        {getIframeCode(rawGeneratedKey || embedKeys[0]?.key || embedKeys[0]?.keyPrefix || 'YOUR_EMBED_KEY')}
-                      </pre>
-                      <button
-                        onClick={() => handleCopy(getIframeCode(rawGeneratedKey || embedKeys[0]?.key || embedKeys[0]?.keyPrefix || 'YOUR_EMBED_KEY'), 'iframe')}
-                        style={{
-                          position: 'absolute',
-                          top: 10,
-                          right: 10,
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: 6,
-                          padding: '6px 12px',
-                          borderRadius: 6,
-                          background: copiedIframe ? '#059669' : '#334155',
-                          color: '#fff',
-                          border: 'none',
-                          cursor: 'pointer',
-                          fontSize: '0.8rem',
-                          fontWeight: 600
-                        }}
-                      >
-                        {copiedIframe ? <CheckCircle2 size={14} /> : <Copy size={14} />}
-                        {copiedIframe ? 'Copied iFrame Code!' : 'Copy Code'}
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Multi-Tenant CRM Pull API Integration */}
-                  <div style={{
-                    background: 'var(--bg-surface-hover, #1e2235)',
-                    border: '1px solid var(--border, #2e354f)',
-                    borderRadius: '16px',
-                    padding: '24px'
-                  }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap', marginBottom: 10 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap', marginBottom: 14 }}>
                       <div>
                         <h4 style={{ margin: '0 0 4px', color: 'var(--text-primary)', fontSize: '1.05rem', fontWeight: 700 }}>
-                          CRM Lead Pull API (Tenant-Isolated &amp; Audit-Logged)
+                          GRIPP CRM Lead Pull API (Tenant-Isolated &amp; Audit-Logged)
                         </h4>
                         <p style={{ margin: 0, color: 'var(--text-muted)', fontSize: '0.875rem' }}>
                           Share this tenant-scoped API key with your CRM to pull only your consented leads. Keys are shown only once at creation.
                         </p>
                       </div>
-                      <button
-                        type="button"
-                        onClick={handleGenerateCrmKey}
-                        disabled={generatingCrmKey}
-                        style={{
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: 8,
-                          padding: '10px 16px',
-                          borderRadius: 8,
-                          background: '#0ea5e9',
-                          color: '#fff',
-                          border: 'none',
-                          cursor: 'pointer',
-                          fontWeight: 600,
-                          fontSize: '0.88rem'
-                        }}
-                      >
-                        {generatingCrmKey ? <Loader2 className={styles.spinner} size={16} /> : <Key size={16} />}
-                        Generate CRM API Key
-                      </button>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                        <button
+                          type="button"
+                          onClick={() => handleCopy(getCrmSnippet(rawCrmKey || crmKeys.find((k) => k.isActive)?.keyPrefix), 'crm')}
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 6,
+                            padding: '10px 14px',
+                            borderRadius: 8,
+                            background: copiedCrm ? '#059669' : '#334155',
+                            color: '#fff',
+                            border: 'none',
+                            cursor: 'pointer',
+                            fontSize: '0.85rem',
+                            fontWeight: 600
+                          }}
+                        >
+                          {copiedCrm ? <CheckCircle2 size={15} /> : <Copy size={15} />}
+                          {copiedCrm ? 'Copied CRM API!' : 'Copy CRM API Docs'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleGenerateCrmKey}
+                          disabled={generatingCrmKey}
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 8,
+                            padding: '10px 16px',
+                            borderRadius: 8,
+                            background: '#0ea5e9',
+                            color: '#fff',
+                            border: 'none',
+                            cursor: 'pointer',
+                            fontWeight: 600,
+                            fontSize: '0.88rem'
+                          }}
+                        >
+                          {generatingCrmKey ? <Loader2 className={styles.spinner} size={16} /> : <Key size={16} />}
+                          Generate CRM API Key
+                        </button>
+                      </div>
                     </div>
 
                     {rawCrmKey && (
@@ -1013,41 +999,75 @@ export default function SettingsPage() {
                       </div>
                     )}
 
-                    <div style={{ position: 'relative' }}>
-                      <pre style={{
-                        background: '#0f172a',
-                        color: '#facc15',
-                        padding: '16px',
-                        borderRadius: 8,
-                        fontSize: '0.83rem',
-                        overflowX: 'auto',
-                        border: '1px solid #1e293b'
-                      }}>
-                        {getCrmSnippet(rawCrmKey || crmKeys.find((k) => k.isActive)?.keyPrefix)}
-                      </pre>
-                      <button
-                        type="button"
-                        onClick={() => handleCopy(getCrmSnippet(rawCrmKey || crmKeys.find((k) => k.isActive)?.keyPrefix), 'crm')}
-                        style={{
-                          position: 'absolute',
-                          top: 10,
-                          right: 10,
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: 6,
-                          padding: '6px 12px',
-                          borderRadius: 6,
-                          background: copiedCrm ? '#059669' : '#334155',
-                          color: '#fff',
-                          border: 'none',
-                          cursor: 'pointer',
-                          fontSize: '0.8rem',
-                          fontWeight: 600
-                        }}
-                      >
-                        {copiedCrm ? <CheckCircle2 size={14} /> : <Copy size={14} />}
-                        {copiedCrm ? 'Copied CRM API!' : 'Copy CRM API'}
-                      </button>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+                      {getCrmEndpoints(rawCrmKey || crmKeys.find((k) => k.isActive)?.keyPrefix).map((ep) => (
+                        <div
+                          key={ep.title}
+                          style={{
+                            background: '#0f172a',
+                            border: '1px solid #1e293b',
+                            borderRadius: 10,
+                            padding: '16px',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: 10
+                          }}
+                        >
+                          <div style={{ fontWeight: 700, color: '#f8fafc', fontSize: '0.92rem' }}>
+                            {ep.title}
+                          </div>
+
+                          <div style={{ display: 'grid', gridTemplateColumns: '96px 1fr', gap: 8, alignItems: 'center', fontSize: '0.83rem' }}>
+                            <span style={{ color: '#94a3b8', fontWeight: 700 }}>METHOD</span>
+                            <span>
+                              <code style={{
+                                padding: '2px 8px',
+                                borderRadius: 4,
+                                background: ep.method === 'POST' ? 'rgba(245, 158, 11, 0.16)' : 'rgba(16, 185, 129, 0.16)',
+                                color: ep.method === 'POST' ? '#fbbf24' : '#34d399',
+                                fontWeight: 700
+                              }}>
+                                {ep.method}
+                              </code>
+                            </span>
+
+                            <span style={{ color: '#94a3b8', fontWeight: 700 }}>URL</span>
+                            <code style={{ color: '#38bdf8', wordBreak: 'break-all' }}>{ep.url}</code>
+                          </div>
+
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                            <span style={{ color: '#94a3b8', fontWeight: 700, fontSize: '0.8rem' }}>REQUEST</span>
+                            <pre style={{
+                              margin: 0,
+                              background: '#020617',
+                              color: '#e2e8f0',
+                              padding: '10px 12px',
+                              borderRadius: 6,
+                              fontSize: '0.8rem',
+                              overflowX: 'auto',
+                              border: '1px solid #1e293b'
+                            }}>
+                              {ep.request}
+                            </pre>
+                          </div>
+
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                            <span style={{ color: '#94a3b8', fontWeight: 700, fontSize: '0.8rem' }}>RESPONSE (200 OK)</span>
+                            <pre style={{
+                              margin: 0,
+                              background: '#020617',
+                              color: '#a7f3d0',
+                              padding: '10px 12px',
+                              borderRadius: 6,
+                              fontSize: '0.8rem',
+                              overflowX: 'auto',
+                              border: '1px solid #1e293b'
+                            }}>
+                              {ep.response}
+                            </pre>
+                          </div>
+                        </div>
+                      ))}
                     </div>
                   </div>
                 </div>
