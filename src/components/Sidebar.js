@@ -1,14 +1,21 @@
 'use client';
 
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useAuth } from '../context/AuthContext';
+import { resolveAvatarUrl } from '../lib/api';
 import {LayoutDashboard,Users,UserCog,Building2,User,Settings,BarChart3,LogOut,ChevronLeft,ChevronRight} from 'lucide-react';
 import styles from './Sidebar.module.scss';
 
 export default function Sidebar({ collapsed, setCollapsed }) {
   const { user, logout } = useAuth();
+  const [avatarError, setAvatarError] = useState(false);
+  const avatarSrc = resolveAvatarUrl(user?.avatar);
+
+  useEffect(() => {
+    setAvatarError(false);
+  }, [user?.avatar]);
   const pathname = usePathname();
   const role = user?.role;
 
@@ -143,7 +150,16 @@ export default function Sidebar({ collapsed, setCollapsed }) {
       <div className={styles.footer}>
         <div className={styles.userInfo}>
           <div className={styles.userAvatar}>
-            {user?.firstName?.charAt(0) || '?'}
+            {avatarSrc && !avatarError ? (
+              <img
+                src={avatarSrc}
+                alt={user?.firstName || 'Profile'}
+                className={styles.userAvatarImg}
+                onError={() => setAvatarError(true)}
+              />
+            ) : (
+              user?.firstName?.charAt(0) || '?'
+            )}
           </div>
           {!collapsed && (
             <div className={styles.userDetails}>
@@ -155,14 +171,15 @@ export default function Sidebar({ collapsed, setCollapsed }) {
           )}
         </div>
 
-        <button
-          onClick={logout}
-          className={styles.logoutBtn}
-          title={collapsed ? 'Logout' : ''}
-        >
-          <LogOut size={20} />
-          {!collapsed && <span>Logout</span>}
-        </button>
+        {!collapsed && (
+          <button
+            onClick={logout}
+            className={styles.logoutBtn}
+          >
+            <LogOut size={20} />
+            <span>Logout</span>
+          </button>
+        )}
       </div>
     </aside>
   </>

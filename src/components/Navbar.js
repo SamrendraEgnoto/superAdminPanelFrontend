@@ -4,6 +4,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useSettings } from '../context/SettingsContext'; // Added hook
 import { Menu, Moon, Sun, User, LogOut, ChevronDown } from 'lucide-react';
+import { resolveAvatarUrl } from '../lib/api';
 import NotificationBell from './NotificationBell';
 import styles from './Navbar.module.scss';
 
@@ -11,7 +12,14 @@ export default function Navbar({ collapsed, setCollapsed }) {
   const { logout, user } = useAuth();
   const { settings, updateSetting, saveSettings } = useSettings(); // Use context
   const [dropdownOpen, setDropdownOpen] = useState(false);
+  const [avatarError, setAvatarError] = useState(false);
   const dropdownRef = useRef(null);
+
+  const avatarSrc = resolveAvatarUrl(user?.avatar);
+
+  useEffect(() => {
+    setAvatarError(false);
+  }, [user?.avatar]);
 
   const isDark = settings.appearance.theme === 'dark';
 
@@ -69,7 +77,16 @@ export default function Navbar({ collapsed, setCollapsed }) {
             onClick={() => setDropdownOpen(!dropdownOpen)}
           >
             <div className={styles.avatar}>
-              {user?.firstName?.charAt(0) || <User size={16} />}
+              {avatarSrc && !avatarError ? (
+                <img
+                  src={avatarSrc}
+                  alt={user?.firstName || 'Profile'}
+                  className={styles.avatarImg}
+                  onError={() => setAvatarError(true)}
+                />
+              ) : (
+                user?.firstName?.charAt(0) || <User size={16} />
+              )}
             </div>
             <div className={styles.userInfo}>
               <span className={styles.role}>
@@ -87,7 +104,16 @@ export default function Navbar({ collapsed, setCollapsed }) {
             <div className={styles.dropdown}>
               <div className={styles.dropdownHeader}>
                 <div className={styles.dropdownAvatar}>
-                  {user?.firstName?.charAt(0) || '?'}
+                  {avatarSrc && !avatarError ? (
+                    <img
+                      src={avatarSrc}
+                      alt={user?.firstName || 'Profile'}
+                      className={styles.avatarImg}
+                      onError={() => setAvatarError(true)}
+                    />
+                  ) : (
+                    user?.firstName?.charAt(0) || '?'
+                  )}
                 </div>
                 <div>
                   <p className={styles.dropdownName}>

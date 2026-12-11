@@ -34,14 +34,20 @@ const DEFAULT_SETTINGS = {
   },
 };
 
+const sanitizeSettingsPayload = (raw = {}) => ({
+  notifications: { ...DEFAULT_SETTINGS.notifications, ...(raw.notifications || {}) },
+  appearance: { ...DEFAULT_SETTINGS.appearance, ...(raw.appearance || {}) },
+  system: { ...DEFAULT_SETTINGS.system, ...(raw.system || {}) },
+  integration: { ...DEFAULT_SETTINGS.integration, ...(raw.integration || {}) },
+});
+
 export const SettingsProvider = ({ children }) => {
   const [settings, setSettings] = useState(() => {
     if (typeof window !== 'undefined') {
       try {
         const saved = localStorage.getItem('appSettings');
         if (saved) {
-          const parsed = JSON.parse(saved);
-          return { ...DEFAULT_SETTINGS, ...parsed };
+          return sanitizeSettingsPayload(JSON.parse(saved));
         }
       } catch (e) {}
     }
@@ -89,15 +95,7 @@ export const SettingsProvider = ({ children }) => {
 
       const response = await settingsApi.getSettings();
       if (response.data?.success && response.data.data) {
-        const serverData = response.data.data;
-        const merged = {
-          ...DEFAULT_SETTINGS,
-          ...serverData,
-          appearance: { ...DEFAULT_SETTINGS.appearance, ...(serverData.appearance || {}) },
-          notifications: { ...DEFAULT_SETTINGS.notifications, ...(serverData.notifications || {}) },
-          system: { ...DEFAULT_SETTINGS.system, ...(serverData.system || {}) },
-          integration: { ...DEFAULT_SETTINGS.integration, ...(serverData.integration || {}) },
-        };
+        const merged = sanitizeSettingsPayload(response.data.data);
         setSettings(merged);
         localStorage.setItem('appSettings', JSON.stringify(merged));
         
@@ -134,13 +132,14 @@ export const SettingsProvider = ({ children }) => {
 
   const saveSettings = async (newSettings = settings, opts = {}) => {
     const silent = opts.silent === true;
+    const payload = sanitizeSettingsPayload(newSettings || settings);
     try {
       setSaving(true);
-      await settingsApi.updateSettings(newSettings);
+      await settingsApi.updateSettings(payload, { skipErrorToast: silent });
       if (typeof window !== 'undefined') {
-        localStorage.setItem('appSettings', JSON.stringify(newSettings));
-        if (newSettings.appearance?.theme) {
-          applyTheme(newSettings.appearance.theme);
+        localStorage.setItem('appSettings', JSON.stringify(payload));
+        if (payload.appearance?.theme) {
+          applyTheme(payload.appearance.theme);
         }
       }
       if (!silent) toast.success('Settings saved successfully');
@@ -154,29 +153,20 @@ export const SettingsProvider = ({ children }) => {
   };
 
   const updateSetting = (category, key, value) => {
-    let latestSettings;
-    setSettings(prev => {
-      latestSettings = {
-        ...prev,
-        [category]: {
-          ...(prev[category] || {}),
-          [key]: value
-        }
-      };
-      return latestSettings;
-    });
+    const base = sanitizeSettingsPayload(settings);
+    const nextSettings = {
+      ...base,
+      [category]: {
+        ...(base[category] || {}),
+        [key]: value
+      }
+    };
+    setSettings(nextSettings);
 
     // Immediate UI side effects
     if (category === 'appearance') {
       if (key === 'theme') {
         applyTheme(value);
-        // Persist theme choice immediately to user account in the background
-        settingsApi.updateSettings({
-          appearance: {
-            ...settings.appearance,
-            theme: value
-          }
-        }).catch(e => console.debug('Auto-sync theme to account failed:', e.message));
       }
       if (key === 'compactMode') {
         if (typeof document !== 'undefined') {
@@ -188,14 +178,11 @@ export const SettingsProvider = ({ children }) => {
 
     if (typeof window !== 'undefined') {
       try {
-        const saved = localStorage.getItem('appSettings');
-        const current = saved ? JSON.parse(saved) : { ...settings };
-        current[category] = { ...(current[category] || {}), [key]: value };
-        localStorage.setItem('appSettings', JSON.stringify(current));
+        localStorage.setItem('appSettings', JSON.stringify(nextSettings));
       } catch (e) {}
     }
-    
-    return latestSettings;
+
+    return nextSettings;
   };
 
   const resetSettings = async () => {

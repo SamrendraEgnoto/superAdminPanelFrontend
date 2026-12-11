@@ -2,7 +2,7 @@
 
 import React, { useState, useRef, useEffect } from 'react';
 import { useAuth } from '@/src/context/AuthContext';
-import { uploadFile, BASE_URL } from '@/src/lib/api';
+import { uploadFile, resolveAvatarUrl } from '@/src/lib/api';
 import toast from 'react-hot-toast';
 import { validatePhone } from '@/src/lib/validation';
 import PhoneInput from '@/src/components/PhoneInput';
@@ -10,8 +10,9 @@ import {User, Mail, Phone, Building, Camera, Save, Lock,Eye, EyeOff, Shield, Cal
 import styles from './Profiles.module.scss';
 
 export default function ProfilePage() {
-  const { user, profile, updateProfile } = useAuth()
+  const { user, profile, updateProfile, checkAuthStatus } = useAuth()
   const [loading, setLoading] = useState(false)
+  const [avatarLoadError, setAvatarLoadError] = useState(false)
   const [activeTab, setActiveTab] = useState('profile')
   const [showPassword, setShowPassword] = useState(false)
   const [showNewPassword, setShowNewPassword] = useState(false)
@@ -78,8 +79,10 @@ export default function ProfilePage() {
       const uploadResult = await uploadFile(file)
       const url = uploadResult?.url || uploadResult?.data?.url
       if (!url) throw new Error('No url returned')
+      setAvatarLoadError(false)
       setProfileForm(prev => ({ ...prev, avatar: url }))
-      toast.success('Avatar uploaded! Click Save Changes to keep it.')
+      await checkAuthStatus?.()
+      toast.success('Profile picture updated!')
     } catch (error) {
       console.error('Avatar upload failed:', error)
       toast.error(error.response?.data?.message || 'Failed to upload avatar')
@@ -177,13 +180,18 @@ export default function ProfilePage() {
     { id: 'security', label: 'Security Settings', icon: <Shield size={18} /> }
   ]
 
+  useEffect(() => {
+    setAvatarLoadError(false);
+  }, [profileForm.avatar]);
+
+  const getFallbackAvatarUrl = () =>
+    `https://ui-avatars.com/api/?name=${encodeURIComponent(profileForm.firstName)}+${encodeURIComponent(profileForm.lastName)}&background=2563eb&color=fff`;
+
   const getAvatarUrl = () => {
-    if (!profileForm.avatar) {
-        return `https://ui-avatars.com/api/?name=${encodeURIComponent(profileForm.firstName)}+${encodeURIComponent(profileForm.lastName)}&background=2563eb&color=fff`;
+    if (!profileForm.avatar || avatarLoadError) {
+      return getFallbackAvatarUrl();
     }
-    if (profileForm.avatar.startsWith('http')) return profileForm.avatar;
-    if (!BASE_URL) return profileForm.avatar;
-    return `${BASE_URL.replace(/\/$/, '')}${profileForm.avatar}`;
+    return resolveAvatarUrl(profileForm.avatar) || getFallbackAvatarUrl();
   }
 
   return (
@@ -201,6 +209,7 @@ export default function ProfilePage() {
                 src={getAvatarUrl()}
                 alt="Profile"
                 className={styles.avatar}
+                onError={() => setAvatarLoadError(true)}
               />
               <button className={styles.uploadBtn} onClick={() => fileInputRef.current?.click()} disabled={loading} type="button">
                 <Camera size={16} />

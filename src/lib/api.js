@@ -6,6 +6,24 @@ import { toast } from 'react-hot-toast';
 
 export const BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5001';
 
+/**
+ * Resolve an avatar path/URL to a fetchable image URL, routing /uploads/* through /api/uploads/*
+ * so reverse proxies forwarding only /api/* serve user avatars in production as well.
+ */
+export const resolveAvatarUrl = (avatarPath) => {
+  if (!avatarPath || typeof avatarPath !== 'string') return '';
+  const trimmed = avatarPath.trim();
+  if (!trimmed) return '';
+  if (trimmed.startsWith('http://') || trimmed.startsWith('https://') || trimmed.startsWith('data:')) {
+    return trimmed;
+  }
+  const normalizedPath = trimmed.startsWith('/uploads/')
+    ? `/api${trimmed}`
+    : (trimmed.startsWith('/') ? trimmed : `/${trimmed}`);
+  const base = (BASE_URL || '').replace(/\/$/, '');
+  return base ? `${base}${normalizedPath}` : normalizedPath;
+};
+
 export const api = axios.create({
   baseURL: `${(BASE_URL || '').replace(/\/$/, '')}/api`,
   timeout: 10000,
@@ -82,7 +100,7 @@ api.interceptors.response.use(
         // toast.error(message); // Let component handle specific validation errors if needed, or keep global toast
       }
 
-      if (status >= 500) {
+      if (status >= 500 && !error.config?.skipErrorToast) {
         toast.error('Server error, please try again');
       }
     }
@@ -216,7 +234,7 @@ export const superAdminApi = {
 // ===================== SETTINGS API =====================
 export const settingsApi = {
   getSettings: () => api.get('/settings'),
-  updateSettings: (data) => api.put('/settings', data),
+  updateSettings: (data, config = {}) => api.put('/settings', data, config),
   testEmail: (data = {}) => api.post('/settings/test-email', data),
 }
 
